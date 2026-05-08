@@ -1,6 +1,6 @@
 "use client";
 
-import type { Client } from "@/lib/db/schema";
+import type { Client, Contact } from "@/lib/db/schema";
 import {
   Table,
   TableBody,
@@ -12,10 +12,21 @@ import {
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "./status-badge";
 import { TypeBadge } from "./type-badge";
+import { Check, X } from "lucide-react";
 
 interface ClientTableProps {
   clients: Client[];
+  contactsByProject: Record<string, Contact[]>;
   onRowClick: (client: Client) => void;
+}
+
+function getPrimaryContactName(
+  client: Client,
+  contactsByProject: Record<string, Contact[]>
+) {
+  const projectContacts = contactsByProject[client.id];
+  if (projectContacts?.length) return projectContacts[0].name;
+  return client.primaryContactName || null;
 }
 
 function formatDate(date: Date | string | null) {
@@ -28,13 +39,13 @@ function formatDate(date: Date | string | null) {
   });
 }
 
-export function ClientTable({ clients, onRowClick }: ClientTableProps) {
+export function ClientTable({ clients, contactsByProject, onRowClick }: ClientTableProps) {
   if (clients.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-16 text-center">
-        <p className="text-lg font-medium">No clients yet</p>
+        <p className="text-lg font-medium">No projects yet</p>
         <p className="mt-1 text-sm text-muted-foreground">
-          Create your first client record to get started.
+          Create your first project record to get started.
         </p>
       </div>
     );
@@ -46,7 +57,7 @@ export function ClientTable({ clients, onRowClick }: ClientTableProps) {
         <TableHeader className="bg-muted/40">
           <TableRow>
             <TableHead>Name</TableHead>
-            <TableHead className="hidden md:table-cell">Primary Contact</TableHead>
+            <TableHead className="hidden md:table-cell">Contact</TableHead>
             <TableHead>Type</TableHead>
             <TableHead className="hidden lg:table-cell">Website</TableHead>
             <TableHead className="hidden md:table-cell">Ownership</TableHead>
@@ -65,7 +76,7 @@ export function ClientTable({ clients, onRowClick }: ClientTableProps) {
             >
               <TableCell className="font-medium">{client.name}</TableCell>
               <TableCell className="hidden md:table-cell text-sm text-muted-foreground">
-                {client.primaryContactName || "—"}
+                {getPrimaryContactName(client, contactsByProject) || "—"}
               </TableCell>
               <TableCell>
                 <TypeBadge type={client.type} />
@@ -76,7 +87,7 @@ export function ClientTable({ clients, onRowClick }: ClientTableProps) {
                     href={client.websiteUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-sm text-blue-600 hover:underline dark:text-blue-400"
+                    className="text-sm text-muted-foreground underline decoration-muted-foreground/40 underline-offset-2 hover:text-foreground hover:decoration-foreground/40 transition-colors"
                     onClick={(e) => e.stopPropagation()}
                   >
                     {new URL(client.websiteUrl).hostname}
@@ -85,8 +96,12 @@ export function ClientTable({ clients, onRowClick }: ClientTableProps) {
                   <span className="text-sm text-muted-foreground">—</span>
                 )}
               </TableCell>
-              <TableCell className="hidden md:table-cell text-sm text-muted-foreground">
-                {client.ownership ? "Y" : "N"}
+              <TableCell className="hidden md:table-cell">
+                {client.ownership ? (
+                  <Check className="h-4 w-4 text-emerald-500" />
+                ) : (
+                  <X className="h-4 w-4 text-muted-foreground/40" />
+                )}
               </TableCell>
               <TableCell>
                 <StatusBadge status={client.status} />

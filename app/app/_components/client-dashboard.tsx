@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { Client } from "@/lib/db/schema";
+import type { Client, Contact } from "@/lib/db/schema";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Plus, Search } from "lucide-react";
@@ -10,9 +10,15 @@ import { ClientSheet } from "./client-sheet";
 
 interface ClientDashboardProps {
   clients: Client[];
+  allContacts: Contact[];
+  contactsByProject: Record<string, Contact[]>;
 }
 
-export function ClientDashboard({ clients }: ClientDashboardProps) {
+export function ClientDashboard({
+  clients,
+  allContacts,
+  contactsByProject,
+}: ClientDashboardProps) {
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -21,7 +27,7 @@ export function ClientDashboard({ clients }: ClientDashboardProps) {
     const q = search.toLowerCase().trim();
     if (!q) return clients;
     return clients.filter((c) => {
-      const fields = [c.name, c.status, c.type, c.primaryContactName, c.notes, c.relationshipContext];
+      const fields = [c.name, c.status, c.type, c.notes, c.relationshipContext];
       return fields.some((f) => f?.toLowerCase().includes(q));
     });
   }, [clients, search]);
@@ -38,13 +44,14 @@ export function ClientDashboard({ clients }: ClientDashboardProps) {
 
   function handleSaved(saved: Client) {
     setSelectedClient(saved);
+    setSheetOpen(false);
   }
 
   return (
     <div>
       <div className="mb-6 flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight">Clients</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">Projects</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             {filtered.length === clients.length
               ? `${clients.length} record${clients.length !== 1 ? "s" : ""}`
@@ -53,7 +60,7 @@ export function ClientDashboard({ clients }: ClientDashboardProps) {
         </div>
         <Button onClick={handleNewClient}>
           <Plus className="mr-2 h-4 w-4" />
-          New Client
+          New Project
         </Button>
       </div>
 
@@ -62,15 +69,20 @@ export function ClientDashboard({ clients }: ClientDashboardProps) {
         <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search clients..."
+          placeholder="Search projects..."
           className="pl-9"
         />
       </div>
 
-      <ClientTable clients={filtered} onRowClick={handleRowClick} />
+      <ClientTable
+        clients={filtered}
+        contactsByProject={contactsByProject}
+        onRowClick={handleRowClick}
+      />
 
       <ClientSheet
         client={selectedClient}
+        allContacts={allContacts}
         open={sheetOpen}
         onOpenChange={setSheetOpen}
         onSaved={handleSaved}

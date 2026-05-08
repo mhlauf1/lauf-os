@@ -1,8 +1,14 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import type { Client } from "@/lib/db/schema";
-import { createClient, updateClient } from "../actions";
+import type { Client, Contact } from "@/lib/db/schema";
+import {
+  createClient,
+  updateClient,
+  getProjectContacts,
+  linkContact,
+  unlinkContact,
+} from "../actions";
 import {
   Sheet,
   SheetContent,
@@ -24,7 +30,9 @@ import {
 import { StatusBadge } from "./status-badge";
 import { TypeBadge } from "./type-badge";
 import { UrlField } from "./url-field";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Globe, Loader2, Plus, User, X } from "lucide-react";
+import { toast } from "sonner";
+import { normalizeDomain } from "@/lib/lookup/normalize";
 
 const STATUS_OPTIONS = [
   { value: "prospect", label: "Prospect" },
@@ -52,11 +60,6 @@ type FormData = {
   status: string;
   relationshipContext: string;
   notes: string;
-  primaryContactName: string;
-  primaryContactRole: string;
-  primaryContactEmail: string;
-  primaryContactPhone: string;
-  primaryContactNotes: string;
   websiteUrl: string;
   liveUrl: string;
   stagingUrl: string;
@@ -85,11 +88,6 @@ function clientToForm(client: Client | null): FormData {
     status: client?.status ?? "active",
     relationshipContext: client?.relationshipContext ?? "",
     notes: client?.notes ?? "",
-    primaryContactName: client?.primaryContactName ?? "",
-    primaryContactRole: client?.primaryContactRole ?? "",
-    primaryContactEmail: client?.primaryContactEmail ?? "",
-    primaryContactPhone: client?.primaryContactPhone ?? "",
-    primaryContactNotes: client?.primaryContactNotes ?? "",
     websiteUrl: client?.websiteUrl ?? "",
     liveUrl: client?.liveUrl ?? "",
     stagingUrl: client?.stagingUrl ?? "",
@@ -117,7 +115,7 @@ function Section({
   defaultOpen = true,
   children,
 }: {
-  title: string;
+  title: React.ReactNode;
   defaultOpen?: boolean;
   children: React.ReactNode;
 }) {
@@ -154,10 +152,6 @@ function Field({
   );
 }
 
-function hasContactData(c: Client | null) {
-  return !!(c?.primaryContactName || c?.primaryContactRole || c?.primaryContactEmail || c?.primaryContactPhone || c?.primaryContactNotes);
-}
-
 function hasLinksData(c: Client | null) {
   return !!(c?.websiteUrl || c?.liveUrl || c?.stagingUrl || c?.githubUrl || c?.vercelUrl || c?.cmsUrl || c?.figmaUrl || c?.driveUrl || c?.otherUrl);
 }
@@ -166,8 +160,11 @@ function hasInfraData(c: Client | null) {
   return !!(c?.dnsProvider || c?.domainRegistrar || c?.emailProvider || c?.hostingProvider || c?.cmsProvider || c?.domainNotes || c?.infrastructureNotes);
 }
 
+type LinkedContact = Contact & { isPrimary: boolean | null };
+
 interface ClientSheetProps {
   client: Client | null;
+  allContacts: Contact[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: (client: Client) => void;
@@ -175,63 +172,143 @@ interface ClientSheetProps {
 
 export function ClientSheet({
   client,
+  allContacts,
   open,
   onOpenChange,
   onSaved,
 }: ClientSheetProps) {
   const [form, setForm] = useState<FormData>(() => clientToForm(client));
   const [isPending, startTransition] = useTransition();
+  const [lookupState, setLookupState] = useState<"idle" | "loading">("idle");
+  const [linkedContacts, setLinkedContacts] = useState<LinkedContact[]>([]);
+  const [showPicker, setShowPicker] = useState(false);
   const isNew = !client;
 
   useEffect(() => {
     setForm(clientToForm(client));
+    setShowPicker(false);
+    if (client) {
+      getProjectContacts(client.id).then(setLinkedContacts);
+    } else {
+      setLinkedContacts([]);
+    }
   }, [client]);
+
+  const unlinkedContacts = allContacts.filter(
+    (c) => !linkedContacts.some((lc) => lc.id === c.id)
+  );
+
+  async function handleLink(contactId: string) {
+    if (!client) return;
+    await linkContact(client.id, contactId);
+    const contact = allContacts.find((c) => c.id === contactId);
+    if (contact) {
+      setLinkedContacts((prev) => [...prev, { ...contact, isPrimary: false }]);
+    }
+    setShowPicker(false);
+    toast.success("Contact linked");
+  }
+
+  async function handleUnlink(contactId: string) {
+    if (!client) return;
+    await unlinkContact(client.id, contactId);
+    setLinkedContacts((prev) => prev.filter((c) => c.id !== contactId));
+    toast.success("Contact removed from project");
+  }
 
   function update<K extends keyof FormData>(key: K, value: FormData[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  const infraFieldLabels: Record<string, string> = {
+    dnsProvider: "DNS Provider",
+    domainRegistrar: "Domain Registrar",
+    emailProvider: "Email Provider",
+    hostingProvider: "Hosting Provider",
+    cmsProvider: "CMS Provider",
+  };
+
+  async function handleLookup() {
+    const url = form.websiteUrl || form.liveUrl;
+    const domain = normalizeDomain(url);
+    if (!domain) return;
+
+    setLookupState("loading");
+    try {
+      const res = await fetch(
+        `/api/lookup?domain=${encodeURIComponent(domain)}`,
+      );
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+
+      const infraKeys = Object.keys(infraFieldLabels) as (keyof FormData)[];
+
+      setForm((current) => {
+        const updates: Partial<FormData> = {};
+        const filled: string[] = [];
+        for (const key of infraKeys) {
+          if (!current[key] && data[key]) {
+            (updates as any)[key] = data[key];
+            filled.push(infraFieldLabels[key as string]);
+          }
+        }
+        if (filled.length > 0) {
+          toast.success(`Filled in: ${filled.join(", ")}`);
+        } else {
+          toast.info("No new info found");
+        }
+        return { ...current, ...updates };
+      });
+    } catch {
+      toast.error("Lookup failed — couldn't reach domain");
+    } finally {
+      setLookupState("idle");
+    }
   }
 
   function handleSave() {
     if (!form.name.trim()) return;
 
     startTransition(async () => {
-      const data = {
-        ...form,
-        type: form.type as "portfolio" | "website" | "maintenance" | "prospect" | "internal" | "other",
-        status: form.status as "prospect" | "active" | "in_progress" | "waiting" | "live" | "maintenance" | "paused" | "archived",
-        dateStarted: form.dateStarted || null,
-        ownership: form.ownership,
-        nextBillDate: form.nextBillDate || null,
-        relationshipContext: form.relationshipContext || null,
-        notes: form.notes || null,
-        primaryContactName: form.primaryContactName || null,
-        primaryContactRole: form.primaryContactRole || null,
-        primaryContactEmail: form.primaryContactEmail || null,
-        primaryContactPhone: form.primaryContactPhone || null,
-        primaryContactNotes: form.primaryContactNotes || null,
-        websiteUrl: form.websiteUrl || null,
-        liveUrl: form.liveUrl || null,
-        stagingUrl: form.stagingUrl || null,
-        githubUrl: form.githubUrl || null,
-        vercelUrl: form.vercelUrl || null,
-        cmsUrl: form.cmsUrl || null,
-        figmaUrl: form.figmaUrl || null,
-        driveUrl: form.driveUrl || null,
-        otherUrl: form.otherUrl || null,
-        dnsProvider: form.dnsProvider || null,
-        domainRegistrar: form.domainRegistrar || null,
-        emailProvider: form.emailProvider || null,
-        hostingProvider: form.hostingProvider || null,
-        cmsProvider: form.cmsProvider || null,
-        domainNotes: form.domainNotes || null,
-        infrastructureNotes: form.infrastructureNotes || null,
-      };
+      try {
+        const data = {
+          ...form,
+          type: form.type as "portfolio" | "website" | "maintenance" | "prospect" | "internal" | "other",
+          status: form.status as "prospect" | "active" | "in_progress" | "waiting" | "live" | "maintenance" | "paused" | "archived",
+          dateStarted: form.dateStarted || null,
+          ownership: form.ownership,
+          nextBillDate: form.nextBillDate || null,
+          relationshipContext: form.relationshipContext || null,
+          notes: form.notes || null,
+          websiteUrl: form.websiteUrl || null,
+          liveUrl: form.liveUrl || null,
+          stagingUrl: form.stagingUrl || null,
+          githubUrl: form.githubUrl || null,
+          vercelUrl: form.vercelUrl || null,
+          cmsUrl: form.cmsUrl || null,
+          figmaUrl: form.figmaUrl || null,
+          driveUrl: form.driveUrl || null,
+          otherUrl: form.otherUrl || null,
+          dnsProvider: form.dnsProvider || null,
+          domainRegistrar: form.domainRegistrar || null,
+          emailProvider: form.emailProvider || null,
+          hostingProvider: form.hostingProvider || null,
+          cmsProvider: form.cmsProvider || null,
+          domainNotes: form.domainNotes || null,
+          infrastructureNotes: form.infrastructureNotes || null,
+        };
 
-      const saved = isNew
-        ? await createClient(data)
-        : await updateClient(client.id, data);
+        const saved = isNew
+          ? await createClient(data)
+          : await updateClient(client.id, data);
 
-      onSaved(saved);
+        onSaved(saved);
+        toast.success(isNew ? "Project created" : "Project updated");
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Failed to save project"
+        );
+      }
     });
   }
 
@@ -251,7 +328,7 @@ export function ClientSheet({
       <SheetContent className="w-full overflow-y-auto sm:max-w-4xl">
         <SheetHeader className="space-y-1.5 pb-2">
           <SheetTitle>
-            {isNew ? "New Client" : form.name || "Untitled"}
+            {isNew ? "New Project" : form.name || "Untitled"}
           </SheetTitle>
           {!isNew && (
             <div className="flex gap-2">
@@ -268,7 +345,7 @@ export function ClientSheet({
               <Input
                 value={form.name}
                 onChange={(e) => update("name", e.target.value)}
-                placeholder="Client or project name"
+                placeholder="Project name"
               />
             </Field>
             <div className="grid grid-cols-2 gap-3">
@@ -335,40 +412,103 @@ export function ClientSheet({
 
           <Separator />
 
-          {/* Contact */}
-          <Section title="Contact" defaultOpen={isNew || hasContactData(client)}>
-            <Field label="Name">
-              <Input
-                value={form.primaryContactName}
-                onChange={(e) => update("primaryContactName", e.target.value)}
-              />
-            </Field>
-            <Field label="Role">
-              <Input
-                value={form.primaryContactRole}
-                onChange={(e) => update("primaryContactRole", e.target.value)}
-              />
-            </Field>
-            <Field label="Email">
-              <Input
-                type="email"
-                value={form.primaryContactEmail}
-                onChange={(e) => update("primaryContactEmail", e.target.value)}
-              />
-            </Field>
-            <Field label="Phone">
-              <Input
-                value={form.primaryContactPhone}
-                onChange={(e) => update("primaryContactPhone", e.target.value)}
-              />
-            </Field>
-            <Field label="Contact Notes">
-              <Textarea
-                value={form.primaryContactNotes}
-                onChange={(e) => update("primaryContactNotes", e.target.value)}
-                rows={2}
-              />
-            </Field>
+          {/* Contacts */}
+          <Section
+            title={
+              <span className="flex items-center gap-2">
+                Contacts
+                {linkedContacts.length > 0 && (
+                  <span className="text-xs font-normal text-muted-foreground">
+                    ({linkedContacts.length})
+                  </span>
+                )}
+              </span>
+            }
+            defaultOpen={!isNew && linkedContacts.length > 0}
+          >
+            {isNew ? (
+              <p className="text-sm text-muted-foreground">
+                Save the project first, then you can link contacts.
+              </p>
+            ) : (
+              <>
+                {linkedContacts.length > 0 && (
+                  <div className="space-y-2 mb-3">
+                    {linkedContacts.map((contact) => (
+                      <div
+                        key={contact.id}
+                        className="flex items-center justify-between rounded-md border px-3 py-2"
+                      >
+                        <div className="flex items-center gap-2">
+                          <User className="h-3.5 w-3.5 text-muted-foreground" />
+                          <div>
+                            <p className="text-sm font-medium">{contact.name}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {[contact.role, contact.email]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                          onClick={() => handleUnlink(contact.id)}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {showPicker ? (
+                  <div className="space-y-1 rounded-md border p-2">
+                    {unlinkedContacts.length === 0 ? (
+                      <p className="px-2 py-3 text-center text-sm text-muted-foreground">
+                        No more contacts to link. Create one in the Contacts tab
+                        first.
+                      </p>
+                    ) : (
+                      unlinkedContacts.map((contact) => (
+                        <button
+                          key={contact.id}
+                          type="button"
+                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-accent"
+                          onClick={() => handleLink(contact.id)}
+                        >
+                          <User className="h-3 w-3 text-muted-foreground" />
+                          <span>{contact.name}</span>
+                          {contact.role && (
+                            <span className="text-muted-foreground">
+                              · {contact.role}
+                            </span>
+                          )}
+                        </button>
+                      ))
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="w-full text-xs"
+                      onClick={() => setShowPicker(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowPicker(true)}
+                  >
+                    <Plus className="mr-1 h-3 w-3" />
+                    Link Contact
+                  </Button>
+                )}
+              </>
+            )}
           </Section>
 
           <Separator />
@@ -425,7 +565,37 @@ export function ClientSheet({
           <Separator />
 
           {/* Infrastructure */}
-          <Section title="Infrastructure" defaultOpen={isNew || hasInfraData(client)}>
+          <Section
+            title={
+              <span className="flex items-center gap-2">
+                Infrastructure
+                {!isNew && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-xs font-normal text-muted-foreground"
+                    disabled={
+                      lookupState === "loading" ||
+                      (!form.websiteUrl && !form.liveUrl)
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleLookup();
+                    }}
+                  >
+                    {lookupState === "loading" ? (
+                      <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                    ) : (
+                      <Globe className="mr-1 h-3 w-3" />
+                    )}
+                    {lookupState === "loading" ? "Looking up…" : "Lookup"}
+                  </Button>
+                )}
+              </span>
+            }
+            defaultOpen={isNew || hasInfraData(client)}
+          >
             <div className="grid grid-cols-2 gap-3">
               <Field label="DNS Provider">
                 <Input
@@ -522,14 +692,15 @@ export function ClientSheet({
             <Button
               onClick={handleSave}
               disabled={isPending || !form.name.trim()}
-              className="flex-1"
+              className="flex-1 h-11"
             >
-              {isPending ? "Saving..." : isNew ? "Create Client" : "Save Changes"}
+              {isPending ? "Saving..." : isNew ? "Create Project" : "Save Changes"}
             </Button>
             <Button
               variant="outline"
               onClick={() => onOpenChange(false)}
               disabled={isPending}
+              className="h-11"
             >
               Cancel
             </Button>

@@ -1,4 +1,4 @@
-import { pgTable, pgEnum, uuid, text, date, timestamp, boolean } from "drizzle-orm/pg-core";
+import { pgTable, pgEnum, uuid, text, date, timestamp, boolean, primaryKey } from "drizzle-orm/pg-core";
 
 export const clientTypeEnum = pgEnum("client_type", [
   "portfolio",
@@ -68,5 +68,33 @@ export const clients = pgTable("clients", {
   archivedAt: timestamp("archived_at"),
 });
 
+export const contacts = pgTable("contacts", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull(),
+  role: text("role"),
+  email: text("email"),
+  phone: text("phone"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const projectContacts = pgTable(
+  "project_contacts",
+  {
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id")
+      .notNull()
+      .references(() => contacts.id, { onDelete: "cascade" }),
+    isPrimary: boolean("is_primary").default(false),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.contactId] })],
+);
+
 export type Client = typeof clients.$inferSelect;
 export type NewClient = typeof clients.$inferInsert;
+export type Contact = typeof contacts.$inferSelect;
+export type NewContact = typeof contacts.$inferInsert;
+export type ProjectContact = typeof projectContacts.$inferSelect;

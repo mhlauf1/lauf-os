@@ -8,6 +8,20 @@
       "when": 1778252992806,
       "tag": "0000_mean_ultragirl",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1778260994819,
+      "tag": "0001_supreme_boomerang",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1778261634435,
+      "tag": "0002_glossy_rhino",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
 import { auth, signOut } from "@/lib/auth";
+import { AppNav } from "./_components/app-nav";
 
 export default async function AppLayout({
   children,
@@ -14,7 +15,7 @@ export default async function AppLayout({
           <div>
             <h1 className="text-lg font-semibold tracking-tight">Lauf OS</h1>
             <p className="text-xs text-muted-foreground">
-              Client and project dashboard
+              Projects and contacts
             </p>
           </div>
           {session && (
@@ -33,6 +34,7 @@ export default async function AppLayout({
             </form>
           )}
         </div>
+        <AppNav />
       </header>
       <main className="w-full flex-1 px-4 py-6">
         {children}
